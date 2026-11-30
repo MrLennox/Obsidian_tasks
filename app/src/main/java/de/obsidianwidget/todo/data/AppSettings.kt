@@ -2,6 +2,7 @@ package de.obsidianwidget.todo.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.obsidianwidget.todo.model.CompletionFormat
@@ -20,11 +21,14 @@ data class UserSettings(
     val groupingMode: TodoGroupingMode = TodoGroupingMode.PAGE_AND_HEADING,
     val excludedFiles: List<String> = emptyList(),
     val excludedHeadings: List<String> = emptyList(),
-    val dailyNotesFolder: String = DEFAULT_DAILY_NOTES_FOLDER
+    val dailyNotesFolder: String = DEFAULT_DAILY_NOTES_FOLDER,
+    val dailyNotePreviewLines: Int = DEFAULT_DAILY_NOTE_PREVIEW_LINES
 ) {
     companion object {
         const val DEFAULT_QUICK_ADD_FILE = "Inbox.md"
         const val DEFAULT_DAILY_NOTES_FOLDER = "Daily Notes"
+        const val DEFAULT_DAILY_NOTE_PREVIEW_LINES = 1
+        const val MAX_DAILY_NOTE_PREVIEW_LINES = 15
     }
 }
 
@@ -38,6 +42,7 @@ object AppSettings {
     private val KEY_EXCLUDED_FILES = stringPreferencesKey("excluded_files")
     private val KEY_EXCLUDED_HEADINGS = stringPreferencesKey("excluded_headings")
     private val KEY_DAILY_NOTES_FOLDER = stringPreferencesKey("daily_notes_folder")
+    private val KEY_DAILY_NOTE_PREVIEW_LINES = intPreferencesKey("daily_note_preview_lines")
 
     fun observe(context: Context): Flow<UserSettings> {
         return context.applicationContext.appSettingsDataStore.data.map { prefs ->
@@ -50,6 +55,9 @@ object AppSettings {
                 ?: TodoGroupingMode.PAGE_AND_HEADING
 
             val dailyFolder = prefs[KEY_DAILY_NOTES_FOLDER] ?: UserSettings.DEFAULT_DAILY_NOTES_FOLDER
+            val previewLines = (prefs[KEY_DAILY_NOTE_PREVIEW_LINES]
+                ?: UserSettings.DEFAULT_DAILY_NOTE_PREVIEW_LINES)
+                .coerceIn(0, UserSettings.MAX_DAILY_NOTE_PREVIEW_LINES)
 
             UserSettings(
                 vaultTreeUri = prefs[KEY_VAULT_TREE_URI],
@@ -60,7 +68,8 @@ object AppSettings {
                 groupingMode = grouping,
                 excludedFiles = decodeList(prefs[KEY_EXCLUDED_FILES]),
                 excludedHeadings = decodeList(prefs[KEY_EXCLUDED_HEADINGS]),
-                dailyNotesFolder = dailyFolder
+                dailyNotesFolder = dailyFolder,
+                dailyNotePreviewLines = previewLines
             )
         }
     }
@@ -142,6 +151,13 @@ object AppSettings {
         val cleaned = folderPath.trim().replace('\\', '/').trim('/')
         context.applicationContext.appSettingsDataStore.edit { prefs ->
             prefs[KEY_DAILY_NOTES_FOLDER] = cleaned
+        }
+    }
+
+    suspend fun setDailyNotePreviewLines(context: Context, lines: Int) {
+        val clamped = lines.coerceIn(0, UserSettings.MAX_DAILY_NOTE_PREVIEW_LINES)
+        context.applicationContext.appSettingsDataStore.edit { prefs ->
+            prefs[KEY_DAILY_NOTE_PREVIEW_LINES] = clamped
         }
     }
 

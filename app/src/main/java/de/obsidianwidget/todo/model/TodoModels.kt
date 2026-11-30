@@ -75,7 +75,8 @@ data class DailyNotesSnapshot(
     val notes: List<DailyNoteItem> = emptyList(),
     val totalCount: Int = 0,
     val lastUpdatedEpochMs: Long = 0L,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val previewLines: Int = 1
 )
 
 sealed class TodoDisplayRow {

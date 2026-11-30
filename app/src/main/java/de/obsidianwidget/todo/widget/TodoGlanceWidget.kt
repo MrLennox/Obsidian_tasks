@@ -193,11 +193,11 @@ private fun TodoWidgetRoot(context: Context, snapshot: WidgetSnapshot) {
 
         when {
             !snapshot.vaultConfigured -> {
-                UnconfiguredState()
+                UnconfiguredState(modifier = GlanceModifier.fillMaxWidth().defaultWeight())
             }
 
             snapshot.items.isEmpty() -> {
-                EmptyTasksState()
+                EmptyTasksState(modifier = GlanceModifier.fillMaxWidth().defaultWeight())
             }
 
             else -> {
@@ -205,7 +205,11 @@ private fun TodoWidgetRoot(context: Context, snapshot: WidgetSnapshot) {
                 val displayedRows = allRows.take(TodoGlanceWidget.MAX_WIDGET_ROWS)
                 val displayedTaskCount = displayedRows.count { it is TodoDisplayRow.TaskEntry }
 
-                LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                ) {
                     items(
                         items = displayedRows,
                         itemId = { row -> rowStableId(row) }
@@ -345,34 +349,41 @@ private fun PageHeaderWidgetRow(context: Context, row: TodoDisplayRow.PageHeader
         flags = Intent.FLAG_ACTIVITY_NEW_TASK
     }
 
-    Row(
+    Box(
         modifier = GlanceModifier
             .fillMaxWidth()
             .padding(top = 6.dp, bottom = 2.dp)
-            .background(GlanceTheme.colors.surfaceVariant)
-            .cornerRadius(8.dp)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clickable(actionStartActivity(openIntent)),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = "📄 ${row.noteName}",
-            style = TextStyle(
-                color = GlanceTheme.colors.onSurfaceVariant,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            ),
-            maxLines = 1,
-            modifier = GlanceModifier.defaultWeight()
-        )
-        Text(
-            text = row.count.toString(),
-            style = TextStyle(
-                color = GlanceTheme.colors.primary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(GlanceTheme.colors.surfaceVariant)
+                .cornerRadius(8.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .clickable(actionStartActivity(openIntent)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "📄 ${row.noteName}",
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight()
             )
-        )
+            Spacer(modifier = GlanceModifier.width(6.dp))
+            Text(
+                text = row.count.toString(),
+                style = TextStyle(
+                    color = GlanceTheme.colors.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -393,10 +404,9 @@ private fun HeadingHeaderWidgetRow(row: TodoDisplayRow.HeadingHeader) {
 }
 
 @Composable
-private fun UnconfiguredState() {
+private fun UnconfiguredState(modifier: GlanceModifier = GlanceModifier.fillMaxSize()) {
     Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
+        modifier = modifier
             .background(GlanceTheme.colors.surfaceVariant)
             .cornerRadius(14.dp)
             .padding(14.dp)
@@ -415,10 +425,9 @@ private fun UnconfiguredState() {
 }
 
 @Composable
-private fun EmptyTasksState() {
+private fun EmptyTasksState(modifier: GlanceModifier = GlanceModifier.fillMaxSize()) {
     Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
+        modifier = modifier
             .clickable(actionStartActivity<MainActivity>()),
         contentAlignment = Alignment.Center
     ) {

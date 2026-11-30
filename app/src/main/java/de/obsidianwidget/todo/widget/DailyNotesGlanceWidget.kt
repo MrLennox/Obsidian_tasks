@@ -48,6 +48,7 @@ import androidx.glance.text.TextStyle
 import de.obsidianwidget.todo.R
 import de.obsidianwidget.todo.data.AppSettings
 import de.obsidianwidget.todo.data.TaskRepository
+import de.obsidianwidget.todo.data.UserSettings
 import de.obsidianwidget.todo.model.DailyNoteItem
 import de.obsidianwidget.todo.model.DailyNotesSnapshot
 import de.obsidianwidget.todo.ui.MainActivity
@@ -163,7 +164,8 @@ private fun DailyNotesWidgetRoot(context: Context, snapshot: DailyNotesSnapshot)
             !snapshot.vaultConfigured -> {
                 Box(
                     modifier = GlanceModifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .defaultWeight()
                         .background(GlanceTheme.colors.surfaceVariant)
                         .cornerRadius(14.dp)
                         .padding(14.dp)
@@ -185,7 +187,8 @@ private fun DailyNotesWidgetRoot(context: Context, snapshot: DailyNotesSnapshot)
                 val folderLabel = snapshot.folderPath.ifBlank { "Vault-Stammordner" }
                 Box(
                     modifier = GlanceModifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .defaultWeight()
                         .clickable(actionStartActivity<QuickNoteActivity>()),
                     contentAlignment = Alignment.Center
                 ) {
@@ -202,15 +205,28 @@ private fun DailyNotesWidgetRoot(context: Context, snapshot: DailyNotesSnapshot)
 
             else -> {
                 val displayed = snapshot.notes.take(DailyNotesGlanceWidget.MAX_NOTES)
-                LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
+                val previewLines = snapshot.previewLines.coerceIn(
+                    0,
+                    UserSettings.MAX_DAILY_NOTE_PREVIEW_LINES
+                )
+                LazyColumn(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                ) {
                     items(
                         items = displayed,
-                        itemId = { it.id.take(15).toLongOrNull(16) ?: it.id.hashCode().toLong() }
+                        itemId = { note ->
+                            val baseId = note.id.take(12).toLongOrNull(16)
+                                ?: note.id.hashCode().toLong()
+                            (baseId shl 5) xor previewLines.toLong()
+                        }
                     ) { note ->
                         DailyNoteWidgetRow(
                             context = context,
                             note = note,
-                            todayIso = todayIso
+                            todayIso = todayIso,
+                            previewLines = previewLines
                         )
                     }
                 }
@@ -300,7 +316,8 @@ private fun DailyNotesHeader(snapshot: DailyNotesSnapshot) {
 private fun DailyNoteWidgetRow(
     context: Context,
     note: DailyNoteItem,
-    todayIso: String
+    todayIso: String,
+    previewLines: Int
 ) {
     val openIntent = Intent(context, OpenNoteActivity::class.java).apply {
         putExtra(OpenNoteActivity.EXTRA_REL_PATH, note.relativePath)
@@ -310,61 +327,81 @@ private fun DailyNoteWidgetRow(
 
     val isToday = note.title.startsWith(todayIso)
 
+    // Outer transparent wrapper + explicit bottom Spacer so Jetpack Glance does not merge
+    // outer item spacing into the card's internal padding/background.
     Column(
         modifier = GlanceModifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .background(
-                if (isToday) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.surfaceVariant
-            )
-            .cornerRadius(10.dp)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
-            .clickable(actionStartActivity(openIntent))
+            .padding(top = 2.dp)
     ) {
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(
+                    if (isToday) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.surfaceVariant
+                )
+                .cornerRadius(12.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .clickable(actionStartActivity(openIntent))
         ) {
-            Text(
-                text = "📄 ${note.title}",
-                style = TextStyle(
-                    color = if (isToday) {
-                        GlanceTheme.colors.onPrimaryContainer
-                    } else {
-                        GlanceTheme.colors.onSurface
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                modifier = GlanceModifier.defaultWeight()
-            )
-            if (isToday) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "Heute",
+                    text = "📄 ${note.title}",
                     style = TextStyle(
-                        color = GlanceTheme.colors.primary,
-                        fontSize = 11.sp,
+                        color = if (isToday) {
+                            GlanceTheme.colors.onPrimaryContainer
+                        } else {
+                            GlanceTheme.colors.onSurface
+                        },
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight()
+                )
+                if (isToday) {
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    Text(
+                        text = "Heute",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.primary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1
                     )
+                }
+            }
+
+            if (previewLines > 0 && note.previewSnippet.isNotBlank()) {
+                Spacer(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                )
+                Text(
+                    text = note.previewSnippet,
+                    style = TextStyle(
+                        color = if (isToday) {
+                            GlanceTheme.colors.onPrimaryContainer
+                        } else {
+                            GlanceTheme.colors.onSurfaceVariant
+                        },
+                        fontSize = 11.sp
+                    ),
+                    maxLines = previewLines,
+                    modifier = GlanceModifier.fillMaxWidth()
                 )
             }
         }
 
-        if (note.previewSnippet.isNotBlank()) {
-            Spacer(modifier = GlanceModifier.height(2.dp))
-            Text(
-                text = note.previewSnippet,
-                style = TextStyle(
-                    color = if (isToday) {
-                        GlanceTheme.colors.onPrimaryContainer
-                    } else {
-                        GlanceTheme.colors.onSurfaceVariant
-                    },
-                    fontSize = 11.sp
-                ),
-                maxLines = 1
-            )
-        }
+        Spacer(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .height(6.dp)
+        )
     }
 }

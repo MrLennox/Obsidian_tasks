@@ -337,6 +337,13 @@ private fun MainScreen() {
                             refreshNow()
                         }
                     },
+                    previewLines = settings.dailyNotePreviewLines,
+                    onSelectPreviewLines = { lines ->
+                        scope.launch {
+                            AppSettings.setDailyNotePreviewLines(context, lines)
+                            refreshNow()
+                        }
+                    },
                     dailySnapshot = dailySnapshot,
                     vaultConfigured = snapshot.vaultConfigured,
                     onPinDailyWidget = {
@@ -856,11 +863,16 @@ private fun ExclusionsCard(
     }
 }
 
+private val DAILY_PREVIEW_LINE_OPTIONS = listOf(0, 1, 2, 3, 4, 5, 8, 10)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DailyNotesCard(
     folderInput: String,
     onFolderInputChange: (String) -> Unit,
     onSaveFolder: () -> Unit,
+    previewLines: Int,
+    onSelectPreviewLines: (Int) -> Unit,
     dailySnapshot: DailyNotesSnapshot,
     vaultConfigured: Boolean,
     onPinDailyWidget: () -> Unit,
@@ -893,7 +905,38 @@ private fun DailyNotesCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "Angezeigte Zeilen pro Notiz im Widget",
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(
+                text = when (previewLines) {
+                    0 -> "Nur Notiz-Titel anzeigen (keine Textvorschau)"
+                    1 -> "Titel + bis zu 1 Zeile Notizinhalt"
+                    else -> "Titel + bis zu $previewLines Zeilen Notizinhalt"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                DAILY_PREVIEW_LINE_OPTIONS.forEach { count ->
+                    FilterChip(
+                        selected = previewLines == count,
+                        onClick = { onSelectPreviewLines(count) },
+                        label = {
+                            Text(if (count == 0) "0 (Nur Titel)" else "$count")
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedButton(
                 onClick = onPinDailyWidget,
@@ -938,12 +981,12 @@ private fun DailyNotesCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (note.previewSnippet.isNotBlank()) {
+                                if (previewLines > 0 && note.previewSnippet.isNotBlank()) {
                                     Text(
                                         text = note.previewSnippet,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
+                                        maxLines = previewLines,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }

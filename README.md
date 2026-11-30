@@ -11,7 +11,7 @@ Eine schlanke, native Android-App mit zwei interaktiven **Homescreen-Widgets (Je
 - **Ausschlüsse:** Bestimmte Dateien/Ordner (z. B. `Templates/`, `Archiv.md`) oder Überschriften (z. B. `Archiv`, `## Später`) lassen sich direkt in der App oder per Tipp auf das Ausblenden-Symbol exkludieren.
 - **Gesamter Vault als Quelle:** Durchsucht rekursiv alle `.md`-Dateien über das Android Storage Access Framework (versteckte Ordner wie `.obsidian`, `.trash`, `.git` und Codeblöcke werden ignoriert).
 - **Obsidian Tasks & Dataview Support:** Erkennt Checkboxen (`- [ ]`, `* [ ]`, `1. [ ]`), Fälligkeits-/Planungsdaten (`📅`, `⏳`, `[due:: ...]`, `(fällig:: ...)`) und Prioritäten (`🔺`, `⏫`, `🔼`, `🔽`, `⏬`, `[priority:: ...]`).
-- **Tägliche Notizen Widget:** Listet Notizen aus dem konfigurierbaren Ordner (Standard: `Daily Notes`), öffnet Notizen direkt in Obsidian und bietet über `+` einen Schnelleingabe-Dialog (Dateiname + Text → *Speichern* oder direkt *In Obsidian* öffnen).
+- **Tägliche Notizen Widget:** Listet Notizen aus dem konfigurierbaren Ordner (Standard: `Daily Notes`) mit frei wählbarer Anzahl an Vorschau-Zeilen pro Notiz (`0` = nur Titel bis `10` Zeilen), öffnet Notizen direkt in Obsidian und bietet über `+` einen Schnelleingabe-Dialog (Dateiname + Text → *Speichern* oder direkt *In Obsidian* öffnen).
 
 ---
 

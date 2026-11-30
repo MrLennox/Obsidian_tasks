@@ -299,8 +299,8 @@ object VaultTaskParser {
         }
     }
 
-    fun extractNotePreview(content: String): String {
-        if (content.isBlank()) return ""
+    fun extractNotePreview(content: String, maxLines: Int = 1): String {
+        if (content.isBlank() || maxLines <= 0) return ""
         val lines = content.split('\n').map { it.trimEnd('\r') }
         var index = 0
         if (lines.firstOrNull()?.trim() == "---") {
@@ -315,22 +315,57 @@ object VaultTaskParser {
             }
         }
 
-        while (index < lines.size) {
-            val rawLine = lines[index].trim()
+        val perLineCharLimit = if (maxLines == 1) 90 else (maxLines * 100).coerceAtMost(1000)
+        val totalCharLimit = if (maxLines == 1) 90 else (maxLines * 110).coerceAtMost(1200)
+        val collectedLines = mutableListOf<String>()
+        var activeFenceChar: Char? = null
+        var activeFenceLen = 0
+
+        while (index < lines.size && collectedLines.size < maxLines) {
+            val rawLineUntrimmed = lines[index]
             index++
-            if (rawLine.isEmpty() || rawLine == "---") continue
+
+            val fenceMatch = fenceStartRegex.find(rawLineUntrimmed)
+            if (fenceMatch != null) {
+                val marker = fenceMatch.groupValues[1]
+                val markerChar = marker[0]
+                if (activeFenceChar == null) {
+                    activeFenceChar = markerChar
+                    activeFenceLen = marker.length
+                    continue
+                } else if (markerChar == activeFenceChar &&
+                    marker.length >= activeFenceLen &&
+                    rawLineUntrimmed.trim().all { it == markerChar }
+                ) {
+                    activeFenceChar = null
+                    activeFenceLen = 0
+                    continue
+                }
+            }
+            if (activeFenceChar != null) continue
+
+            val rawLine = rawLineUntrimmed.trim()
+            if (rawLine.isEmpty() || rawLine == "---" || rawLine == "***" || rawLine == "___") continue
 
             var cleaned = previewPrefixRegex.replace(rawLine, "")
             cleaned = cleanTaskTitle(cleaned)
             if (cleaned.isNotEmpty()) {
-                return if (cleaned.length > 90) {
-                    cleaned.take(89).trimEnd() + "…"
+                val truncatedLine = if (cleaned.length > perLineCharLimit) {
+                    cleaned.take(perLineCharLimit - 1).trimEnd() + "…"
                 } else {
                     cleaned
                 }
+                collectedLines.add(truncatedLine)
             }
         }
-        return ""
+
+        if (collectedLines.isEmpty()) return ""
+        val joined = collectedLines.joinToString("\n")
+        return if (joined.length > totalCharLimit) {
+            joined.take(totalCharLimit - 1).trimEnd() + "…"
+        } else {
+            joined
+        }
     }
 
     fun extractSortDateFromTitle(title: String): String? {

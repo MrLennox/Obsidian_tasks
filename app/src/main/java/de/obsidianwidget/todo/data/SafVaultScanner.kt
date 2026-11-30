@@ -104,7 +104,8 @@ object SafVaultScanner {
     fun scanDailyNotesFolder(
         context: Context,
         treeUri: Uri,
-        folderRelativePath: String
+        folderRelativePath: String,
+        previewLines: Int = 1
     ): List<DailyNoteItem> {
         val resolver = context.contentResolver
         val segments = sanitizeFolderSegments(folderRelativePath)
@@ -143,8 +144,12 @@ object SafVaultScanner {
                 val relPath = if (prefix.isEmpty()) name else "$prefix/$name"
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
                 val title = name.removeSuffix(".md").removeSuffix(".MD")
-                val content = readDocumentText(context, docUri).orEmpty()
-                val preview = VaultTaskParser.extractNotePreview(content)
+                val preview = if (previewLines > 0) {
+                    val content = readDocumentText(context, docUri).orEmpty()
+                    VaultTaskParser.extractNotePreview(content, maxLines = previewLines)
+                } else {
+                    ""
+                }
                 val sortDate = VaultTaskParser.extractSortDateFromTitle(title)
                     ?: if (lastMod > 0L) {
                         Instant.ofEpochMilli(lastMod)

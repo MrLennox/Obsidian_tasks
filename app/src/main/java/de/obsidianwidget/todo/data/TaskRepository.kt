@@ -85,7 +85,8 @@ object TaskRepository {
             )
             val unconfiguredDaily = DailyNotesSnapshot(
                 vaultConfigured = false,
-                folderPath = settings.dailyNotesFolder
+                folderPath = settings.dailyNotesFolder,
+                previewLines = settings.dailyNotePreviewLines
             )
             saveCachedSnapshot(appContext, unconfiguredTodos)
             saveCachedDailyNotesSnapshot(appContext, unconfiguredDaily)
@@ -106,7 +107,8 @@ object TaskRepository {
             val missingDaily = DailyNotesSnapshot(
                 vaultConfigured = false,
                 folderPath = settings.dailyNotesFolder,
-                errorMessage = msg
+                errorMessage = msg,
+                previewLines = settings.dailyNotePreviewLines
             )
             saveCachedSnapshot(appContext, missingTodos)
             saveCachedDailyNotesSnapshot(appContext, missingDaily)
@@ -150,7 +152,8 @@ object TaskRepository {
             val notes = SafVaultScanner.scanDailyNotesFolder(
                 context = appContext,
                 treeUri = treeUri,
-                folderRelativePath = settings.dailyNotesFolder
+                folderRelativePath = settings.dailyNotesFolder,
+                previewLines = settings.dailyNotePreviewLines
             )
             DailyNotesSnapshot(
                 vaultConfigured = true,
@@ -158,7 +161,8 @@ object TaskRepository {
                 notes = notes,
                 totalCount = notes.size,
                 lastUpdatedEpochMs = now,
-                errorMessage = null
+                errorMessage = null,
+                previewLines = settings.dailyNotePreviewLines
             )
         }.getOrElse { err ->
             val previous = getCachedDailyNotesSnapshot(appContext)
@@ -166,7 +170,8 @@ object TaskRepository {
                 vaultConfigured = true,
                 folderPath = settings.dailyNotesFolder,
                 lastUpdatedEpochMs = now,
-                errorMessage = err.localizedMessage ?: "Fehler beim Lesen der Notizen"
+                errorMessage = err.localizedMessage ?: "Fehler beim Lesen der Notizen",
+                previewLines = settings.dailyNotePreviewLines
             )
         }
 

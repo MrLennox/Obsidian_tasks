@@ -154,9 +154,23 @@ class VaultTaskParserTest {
             
             # Tagesplan
             - [ ] [[Meeting]] vorbereiten
+            ```tasks
+            not done
+            ```
+            Abends noch Buch lesen
+            Vierte Zeile für später
         """.trimIndent()
 
+        assertEquals("", VaultTaskParser.extractNotePreview(content, maxLines = 0))
         assertEquals("Tagesplan", VaultTaskParser.extractNotePreview(content))
+        assertEquals(
+            "Tagesplan\nMeeting vorbereiten\nAbends noch Buch lesen",
+            VaultTaskParser.extractNotePreview(content, maxLines = 3)
+        )
+
+        val longParagraph = "Dies ist ein längerer Tagebucheintrag in einer einzigen Zeile, " +
+            "der im Widget über mehrere Zeilen umgebrochen werden soll, ohne schon bei neunzig Zeichen abgeschnitten zu werden."
+        assertTrue(VaultTaskParser.extractNotePreview(longParagraph, maxLines = 3).length > 120)
 
         val notes = listOf(
             DailyNoteItem("1", "2026-11-20", "Daily/2026-11-20.md", "u1", 100L, "2026-11-20"),
