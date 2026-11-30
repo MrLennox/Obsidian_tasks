@@ -53,8 +53,10 @@ import de.obsidianwidget.todo.R
 import de.obsidianwidget.todo.data.AppSettings
 import de.obsidianwidget.todo.data.TaskRepository
 import de.obsidianwidget.todo.model.TaskPriority
+import de.obsidianwidget.todo.model.TodoDisplayRow
 import de.obsidianwidget.todo.model.TodoItem
 import de.obsidianwidget.todo.model.WidgetSnapshot
+import de.obsidianwidget.todo.parser.VaultTaskParser
 import de.obsidianwidget.todo.ui.MainActivity
 import de.obsidianwidget.todo.ui.OpenNoteActivity
 import de.obsidianwidget.todo.ui.QuickAddActivity
@@ -90,7 +92,8 @@ class TodoGlanceWidget : GlanceAppWidget() {
     }
 
     companion object {
-        const val MAX_WIDGET_ITEMS = 50
+        const val MAX_WIDGET_ITEMS = 60
+        const val MAX_WIDGET_ROWS = 75
         val SNAPSHOT_JSON_KEY = stringPreferencesKey("snapshot_json")
         val REVISION_KEY = longPreferencesKey("revision")
         val TASK_ID_PARAM = ActionParameters.Key<String>("task_id")
@@ -198,18 +201,39 @@ private fun TodoWidgetRoot(context: Context, snapshot: WidgetSnapshot) {
             }
 
             else -> {
-                val displayed = snapshot.items.take(TodoGlanceWidget.MAX_WIDGET_ITEMS)
+                val allRows = VaultTaskParser.buildDisplayRows(snapshot.items, snapshot.groupingMode)
+                val displayedRows = allRows.take(TodoGlanceWidget.MAX_WIDGET_ROWS)
+                val displayedTaskCount = displayedRows.count { it is TodoDisplayRow.TaskEntry }
+
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                    items(displayed, itemId = { it.id.hashCode().toLong() }) { item ->
-                        TodoWidgetRow(
-                            context = context,
-                            item = item,
-                            todayIso = todayIso
-                        )
+                    items(
+                        items = displayedRows,
+                        itemId = { row -> rowStableId(row) }
+                    ) { row ->
+                        when (row) {
+                            is TodoDisplayRow.PageHeader -> {
+                                PageHeaderWidgetRow(context = context, row = row)
+                            }
+
+                            is TodoDisplayRow.HeadingHeader -> {
+                                HeadingHeaderWidgetRow(row = row)
+                            }
+
+                            is TodoDisplayRow.TaskEntry -> {
+                                TodoWidgetRow(
+                                    context = context,
+                                    item = row.item,
+                                    showNoteInMeta = row.showNoteInMeta,
+                                    showHeadingInMeta = row.showHeadingInMeta,
+                                    todayIso = todayIso
+                                )
+                            }
+                        }
                     }
-                    if (snapshot.totalOpenCount > displayed.size) {
+
+                    if (snapshot.totalOpenCount > displayedTaskCount) {
                         item {
-                            val remaining = snapshot.totalOpenCount - displayed.size
+                            val remaining = snapshot.totalOpenCount - displayedTaskCount
                             Text(
                                 text = "… und $remaining weitere in der App",
                                 style = TextStyle(
@@ -227,6 +251,13 @@ private fun TodoWidgetRoot(context: Context, snapshot: WidgetSnapshot) {
             }
         }
     }
+}
+
+private fun rowStableId(row: TodoDisplayRow): Long = when (row) {
+    is TodoDisplayRow.PageHeader -> ("page:${row.relativePath}").hashCode().toLong()
+    is TodoDisplayRow.HeadingHeader -> ("heading:${row.scopeKey}").hashCode().toLong()
+    is TodoDisplayRow.TaskEntry -> row.item.id.take(15).toLongOrNull(16)
+        ?: row.item.id.hashCode().toLong()
 }
 
 @Composable
@@ -307,6 +338,61 @@ private fun WidgetHeader(snapshot: WidgetSnapshot) {
 }
 
 @Composable
+private fun PageHeaderWidgetRow(context: Context, row: TodoDisplayRow.PageHeader) {
+    val openIntent = Intent(context, OpenNoteActivity::class.java).apply {
+        putExtra(OpenNoteActivity.EXTRA_REL_PATH, row.relativePath)
+        data = Uri.parse("obsidian-todo://page/${Uri.encode(row.relativePath)}")
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+    }
+
+    Row(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp)
+            .background(GlanceTheme.colors.surfaceVariant)
+            .cornerRadius(8.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clickable(actionStartActivity(openIntent)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "📄 ${row.noteName}",
+            style = TextStyle(
+                color = GlanceTheme.colors.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            maxLines = 1,
+            modifier = GlanceModifier.defaultWeight()
+        )
+        Text(
+            text = row.count.toString(),
+            style = TextStyle(
+                color = GlanceTheme.colors.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        )
+    }
+}
+
+@Composable
+private fun HeadingHeaderWidgetRow(row: TodoDisplayRow.HeadingHeader) {
+    Text(
+        text = "# ${row.heading}",
+        style = TextStyle(
+            color = GlanceTheme.colors.primary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        ),
+        maxLines = 1,
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, top = 4.dp, bottom = 1.dp)
+    )
+}
+
+@Composable
 private fun UnconfiguredState() {
     Box(
         modifier = GlanceModifier
@@ -351,6 +437,8 @@ private fun EmptyTasksState() {
 private fun TodoWidgetRow(
     context: Context,
     item: TodoItem,
+    showNoteInMeta: Boolean,
+    showHeadingInMeta: Boolean,
     todayIso: String
 ) {
     val openIntent = Intent(context, OpenNoteActivity::class.java).apply {
@@ -364,7 +452,7 @@ private fun TodoWidgetRow(
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.Top
     ) {
         CheckBox(
@@ -400,21 +488,28 @@ private fun TodoWidgetRow(
                 if (item.dueDate != null) {
                     add("📅 ${item.dueDate}")
                 }
-                add(item.noteName)
+                if (showNoteInMeta) {
+                    add(item.noteName)
+                }
+                if (showHeadingInMeta && !item.heading.isNullOrBlank()) {
+                    add("# ${item.heading}")
+                }
             }
 
-            Text(
-                text = metaParts.joinToString(" · "),
-                style = TextStyle(
-                    color = if (isOverdueOrToday) {
-                        GlanceTheme.colors.error
-                    } else {
-                        GlanceTheme.colors.onSurfaceVariant
-                    },
-                    fontSize = 11.sp
-                ),
-                maxLines = 1
-            )
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = TextStyle(
+                        color = if (isOverdueOrToday) {
+                            GlanceTheme.colors.error
+                        } else {
+                            GlanceTheme.colors.onSurfaceVariant
+                        },
+                        fontSize = 11.sp
+                    ),
+                    maxLines = 1
+                )
+            }
         }
     }
 }

@@ -34,6 +34,14 @@
             android:windowSoftInputMode="stateVisible|adjustResize" />
 
         <activity
+            android:name=".ui.QuickNoteActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ObsidianTodoWidget.Translucent"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
             android:name=".ui.OpenNoteActivity"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -51,6 +59,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/todo_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.DailyNotesWidgetReceiver"
+            android:exported="true"
+            android:label="@string/daily_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/daily_notes_widget_info" />
         </receiver>
 
     </application>

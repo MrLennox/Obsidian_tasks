@@ -2,9 +2,11 @@ package de.obsidianwidget.todo.data
 
 import android.content.Context
 import android.net.Uri
+import de.obsidianwidget.todo.model.DailyNotesSnapshot
 import de.obsidianwidget.todo.model.TaskPriority
 import de.obsidianwidget.todo.model.WidgetSnapshot
 import de.obsidianwidget.todo.parser.VaultTaskParser
+import de.obsidianwidget.todo.widget.DailyNotesGlanceWidget
 import de.obsidianwidget.todo.widget.TodoGlanceWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +29,10 @@ object TaskRepository {
         return File(context.applicationContext.filesDir, "widget_snapshot.json")
     }
 
+    private fun dailyNotesCacheFile(context: Context): File {
+        return File(context.applicationContext.filesDir, "daily_notes_snapshot.json")
+    }
+
     fun getCachedSnapshot(context: Context): WidgetSnapshot {
         val file = cacheFile(context)
         if (!file.exists()) return WidgetSnapshot()
@@ -35,9 +41,23 @@ object TaskRepository {
         }.getOrDefault(WidgetSnapshot())
     }
 
+    fun getCachedDailyNotesSnapshot(context: Context): DailyNotesSnapshot {
+        val file = dailyNotesCacheFile(context)
+        if (!file.exists()) return DailyNotesSnapshot()
+        return runCatching {
+            json.decodeFromString<DailyNotesSnapshot>(file.readText(Charsets.UTF_8))
+        }.getOrDefault(DailyNotesSnapshot())
+    }
+
     private fun saveCachedSnapshot(context: Context, snapshot: WidgetSnapshot) {
         runCatching {
             cacheFile(context).writeText(json.encodeToString(snapshot), Charsets.UTF_8)
+        }
+    }
+
+    private fun saveCachedDailyNotesSnapshot(context: Context, snapshot: DailyNotesSnapshot) {
+        runCatching {
+            dailyNotesCacheFile(context).writeText(json.encodeToString(snapshot), Charsets.UTF_8)
         }
     }
 
@@ -59,26 +79,50 @@ object TaskRepository {
         val uriString = settings.vaultTreeUri
 
         if (uriString.isNullOrBlank()) {
-            val unconfigured = WidgetSnapshot(vaultConfigured = false)
-            saveCachedSnapshot(appContext, unconfigured)
-            TodoGlanceWidget.pushSnapshotToAllWidgets(appContext, unconfigured)
-            return unconfigured
+            val unconfiguredTodos = WidgetSnapshot(
+                vaultConfigured = false,
+                groupingMode = settings.groupingMode
+            )
+            val unconfiguredDaily = DailyNotesSnapshot(
+                vaultConfigured = false,
+                folderPath = settings.dailyNotesFolder
+            )
+            saveCachedSnapshot(appContext, unconfiguredTodos)
+            saveCachedDailyNotesSnapshot(appContext, unconfiguredDaily)
+            TodoGlanceWidget.pushSnapshotToAllWidgets(appContext, unconfiguredTodos)
+            DailyNotesGlanceWidget.pushSnapshotToAllWidgets(appContext, unconfiguredDaily)
+            return unconfiguredTodos
         }
 
         val treeUri = Uri.parse(uriString)
         if (!hasPersistedReadPermission(appContext, treeUri)) {
-            val missingPerm = WidgetSnapshot(
+            val msg = "Ordner-Berechtigung abgelaufen. Bitte Vault erneut verbinden."
+            val missingTodos = WidgetSnapshot(
                 vaultConfigured = false,
                 vaultName = settings.vaultDisplayName,
-                errorMessage = "Ordner-Berechtigung abgelaufen. Bitte Vault erneut verbinden."
+                errorMessage = msg,
+                groupingMode = settings.groupingMode
             )
-            saveCachedSnapshot(appContext, missingPerm)
-            TodoGlanceWidget.pushSnapshotToAllWidgets(appContext, missingPerm)
-            return missingPerm
+            val missingDaily = DailyNotesSnapshot(
+                vaultConfigured = false,
+                folderPath = settings.dailyNotesFolder,
+                errorMessage = msg
+            )
+            saveCachedSnapshot(appContext, missingTodos)
+            saveCachedDailyNotesSnapshot(appContext, missingDaily)
+            TodoGlanceWidget.pushSnapshotToAllWidgets(appContext, missingTodos)
+            DailyNotesGlanceWidget.pushSnapshotToAllWidgets(appContext, missingDaily)
+            return missingTodos
         }
 
-        val snapshot = runCatching {
-            val tasks = SafVaultScanner.scanVault(appContext, treeUri)
+        val now = System.currentTimeMillis()
+        val todoSnapshot = runCatching {
+            val tasks = SafVaultScanner.scanVault(
+                context = appContext,
+                treeUri = treeUri,
+                excludedFiles = settings.excludedFiles,
+                excludedHeadings = settings.excludedHeadings
+            )
             val displayName = settings.vaultDisplayName.ifBlank {
                 SafVaultScanner.resolveVaultDisplayName(appContext, treeUri)
             }
@@ -87,22 +131,50 @@ object TaskRepository {
                 vaultName = displayName,
                 items = tasks,
                 totalOpenCount = tasks.size,
-                lastUpdatedEpochMs = System.currentTimeMillis(),
-                errorMessage = null
+                lastUpdatedEpochMs = now,
+                errorMessage = null,
+                groupingMode = settings.groupingMode
             )
         }.getOrElse { err ->
             val previous = getCachedSnapshot(appContext)
             previous.copy(
                 vaultConfigured = true,
                 vaultName = settings.vaultDisplayName,
-                lastUpdatedEpochMs = System.currentTimeMillis(),
-                errorMessage = err.localizedMessage ?: "Fehler beim Lesen des Vaults"
+                lastUpdatedEpochMs = now,
+                errorMessage = err.localizedMessage ?: "Fehler beim Lesen des Vaults",
+                groupingMode = settings.groupingMode
             )
         }
 
-        saveCachedSnapshot(appContext, snapshot)
-        TodoGlanceWidget.pushSnapshotToAllWidgets(appContext, snapshot)
-        return snapshot
+        val dailySnapshot = runCatching {
+            val notes = SafVaultScanner.scanDailyNotesFolder(
+                context = appContext,
+                treeUri = treeUri,
+                folderRelativePath = settings.dailyNotesFolder
+            )
+            DailyNotesSnapshot(
+                vaultConfigured = true,
+                folderPath = settings.dailyNotesFolder,
+                notes = notes,
+                totalCount = notes.size,
+                lastUpdatedEpochMs = now,
+                errorMessage = null
+            )
+        }.getOrElse { err ->
+            val previous = getCachedDailyNotesSnapshot(appContext)
+            previous.copy(
+                vaultConfigured = true,
+                folderPath = settings.dailyNotesFolder,
+                lastUpdatedEpochMs = now,
+                errorMessage = err.localizedMessage ?: "Fehler beim Lesen der Notizen"
+            )
+        }
+
+        saveCachedSnapshot(appContext, todoSnapshot)
+        saveCachedDailyNotesSnapshot(appContext, dailySnapshot)
+        TodoGlanceWidget.pushSnapshotToAllWidgets(appContext, todoSnapshot)
+        DailyNotesGlanceWidget.pushSnapshotToAllWidgets(appContext, dailySnapshot)
+        return todoSnapshot
     }
 
     suspend fun completeTask(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
@@ -193,6 +265,33 @@ object TaskRepository {
                 }
 
                 syncVaultLocked(appContext)
+            }
+        }
+    }
+
+    suspend fun createOrAppendDailyNote(
+        context: Context,
+        noteFileName: String,
+        noteBody: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        mutex.withLock {
+            runCatching {
+                val settings = AppSettings.getSnapshot(appContext)
+                val treeUriStr = settings.vaultTreeUri
+                    ?: error("Kein Obsidian-Vault ausgewählt.")
+                val treeUri = Uri.parse(treeUriStr)
+
+                val (_, relPath) = SafVaultScanner.saveOrAppendDailyNote(
+                    context = appContext,
+                    treeUri = treeUri,
+                    folderRelativePath = settings.dailyNotesFolder,
+                    noteFileName = noteFileName,
+                    contentToWriteOrAppend = noteBody
+                ) ?: error("Notiz konnte nicht gespeichert werden.")
+
+                syncVaultLocked(appContext)
+                relPath
             }
         }
     }

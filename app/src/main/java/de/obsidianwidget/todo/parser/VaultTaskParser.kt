@@ -1,7 +1,10 @@
 package de.obsidianwidget.todo.parser
 
 import de.obsidianwidget.todo.model.CompletionFormat
+import de.obsidianwidget.todo.model.DailyNoteItem
 import de.obsidianwidget.todo.model.TaskPriority
+import de.obsidianwidget.todo.model.TodoDisplayRow
+import de.obsidianwidget.todo.model.TodoGroupingMode
 import de.obsidianwidget.todo.model.TodoItem
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -9,6 +12,7 @@ import java.time.LocalDate
 object VaultTaskParser {
 
     private val fenceStartRegex = Regex("""^\s*(`{3,}|~{3,})""")
+    private val headingRegex = Regex("""^\s*(#{1,6})\s+(.+?)\s*#*$""")
     private val openTaskRegex = Regex("""^(\s*(?:[-*+]|\d+\.)\s+\[)( )(\]\s+)(.+)$""")
 
     private val tasksDueRegex = Regex("""📅\s*(\d{4}-\d{2}-\d{2})""")
@@ -36,10 +40,12 @@ object VaultTaskParser {
     private val wikiLinkSimpleRegex = Regex("""\[\[([^\]]+)]]""")
     private val markdownLinkRegex = Regex("""\[([^\]]+)]\([^)]+\)""")
     private val multiSpaceRegex = Regex("""\s{2,}""")
+    private val previewPrefixRegex = Regex("""^(?:#{1,6}\s*|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|>\s*)+""")
+    private val leadingIsoDateRegex = Regex("""^(\d{4}-\d{2}-\d{2})""")
 
     /**
-     * Parses open Markdown tasks from a note's contents, skipping fenced code blocks and
-     * extracting Obsidian Tasks and Dataview metadata.
+     * Parses open Markdown tasks from a note's contents, skipping fenced code blocks,
+     * tracking the active heading hierarchy, and extracting Obsidian Tasks / Dataview metadata.
      */
     fun parseMarkdown(
         content: String,
@@ -57,6 +63,7 @@ object VaultTaskParser {
 
         var activeFenceChar: Char? = null
         var activeFenceLen = 0
+        val headingStack = mutableListOf<Pair<Int, String>>()
 
         for ((index, rawLineWithCr) in lines.withIndex()) {
             val line = rawLineWithCr.trimEnd('\r')
@@ -80,6 +87,17 @@ object VaultTaskParser {
             }
             if (activeFenceChar != null) continue
 
+            val headingMatch = headingRegex.matchEntire(line)
+            if (headingMatch != null) {
+                val level = headingMatch.groupValues[1].length
+                val cleanedHeading = cleanTaskTitle(headingMatch.groupValues[2])
+                headingStack.removeAll { it.first >= level }
+                if (cleanedHeading.isNotBlank()) {
+                    headingStack.add(level to cleanedHeading)
+                }
+                continue
+            }
+
             val taskMatch = openTaskRegex.matchEntire(line) ?: continue
             val rawBody = taskMatch.groupValues[4]
             val dueDate = extractDueDate(rawBody)
@@ -96,7 +114,9 @@ object VaultTaskParser {
                     noteName = noteName,
                     lineNumber = index,
                     dueDate = dueDate,
-                    priority = priority
+                    priority = priority,
+                    heading = headingStack.lastOrNull()?.second,
+                    headingChain = headingStack.map { it.second }
                 )
             )
         }
@@ -112,6 +132,216 @@ object VaultTaskParser {
                 { it.relativePath.lowercase() },
                 { it.lineNumber }
             )
+        )
+    }
+
+    fun isPathExcluded(relativePath: String, excludedFiles: List<String>): Boolean {
+        if (excludedFiles.isEmpty()) return false
+        val normRel = relativePath.replace('\\', '/').trim().trimStart('/')
+        if (normRel.isEmpty()) return false
+
+        val fileName = normRel.substringAfterLast('/')
+        val noteName = fileName.removeSuffix(".md").removeSuffix(".MD")
+        val dirSegments = normRel.split('/').dropLast(1)
+
+        for (rawPattern in excludedFiles) {
+            val pattern = rawPattern.replace('\\', '/').trim().trimStart('/')
+            if (pattern.isEmpty()) continue
+
+            if (pattern.endsWith("/")) {
+                val folderPrefix = pattern.trimEnd('/')
+                if (normRel.equals(folderPrefix, ignoreCase = true) ||
+                    normRel.startsWith("$folderPrefix/", ignoreCase = true)
+                ) {
+                    return true
+                }
+            } else if (pattern.contains('/')) {
+                val pNoMd = pattern.removeSuffix(".md").removeSuffix(".MD")
+                val relNoMd = normRel.removeSuffix(".md").removeSuffix(".MD")
+                if (normRel.equals(pattern, ignoreCase = true) ||
+                    relNoMd.equals(pNoMd, ignoreCase = true) ||
+                    normRel.startsWith("$pattern/", ignoreCase = true)
+                ) {
+                    return true
+                }
+            } else {
+                val pNoMd = pattern.removeSuffix(".md").removeSuffix(".MD")
+                if (fileName.equals(pattern, ignoreCase = true) ||
+                    noteName.equals(pNoMd, ignoreCase = true) ||
+                    dirSegments.any { it.equals(pattern, ignoreCase = true) }
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun isHeadingExcluded(headingChain: List<String>, excludedHeadings: List<String>): Boolean {
+        if (excludedHeadings.isEmpty() || headingChain.isEmpty()) return false
+        val normalizedPatterns = excludedHeadings
+            .map { it.trim().trimStart('#').trim() }
+            .filter { it.isNotEmpty() }
+        if (normalizedPatterns.isEmpty()) return false
+
+        return headingChain.any { heading ->
+            normalizedPatterns.any { pattern -> heading.equals(pattern, ignoreCase = true) }
+        }
+    }
+
+    fun filterExcludedTasks(
+        items: List<TodoItem>,
+        excludedFiles: List<String>,
+        excludedHeadings: List<String>
+    ): List<TodoItem> {
+        if (excludedFiles.isEmpty() && excludedHeadings.isEmpty()) return items
+        return items.filterNot { item ->
+            isPathExcluded(item.relativePath, excludedFiles) ||
+                isHeadingExcluded(item.headingChain, excludedHeadings)
+        }
+    }
+
+    fun buildDisplayRows(
+        items: List<TodoItem>,
+        mode: TodoGroupingMode
+    ): List<TodoDisplayRow> {
+        if (items.isEmpty()) return emptyList()
+
+        return when (mode) {
+            TodoGroupingMode.FLAT -> {
+                items.map { item ->
+                    TodoDisplayRow.TaskEntry(
+                        item = item,
+                        showNoteInMeta = true,
+                        showHeadingInMeta = true
+                    )
+                }
+            }
+
+            TodoGroupingMode.PAGE_ONLY -> {
+                val rows = mutableListOf<TodoDisplayRow>()
+                val byPage = items.groupBy { it.relativePath }
+                for ((relPath, pageItems) in byPage) {
+                    val noteName = pageItems.first().noteName
+                    rows.add(TodoDisplayRow.PageHeader(relPath, noteName, pageItems.size))
+                    for (item in pageItems) {
+                        rows.add(
+                            TodoDisplayRow.TaskEntry(
+                                item = item,
+                                showNoteInMeta = false,
+                                showHeadingInMeta = true
+                            )
+                        )
+                    }
+                }
+                rows
+            }
+
+            TodoGroupingMode.HEADING_ONLY -> {
+                val rows = mutableListOf<TodoDisplayRow>()
+                val byHeading = items.groupBy { it.heading?.takeIf { h -> h.isNotBlank() } ?: "Ohne Überschrift" }
+                for ((headingTitle, groupItems) in byHeading) {
+                    rows.add(TodoDisplayRow.HeadingHeader(headingTitle, "heading:$headingTitle"))
+                    for (item in groupItems) {
+                        rows.add(
+                            TodoDisplayRow.TaskEntry(
+                                item = item,
+                                showNoteInMeta = true,
+                                showHeadingInMeta = false
+                            )
+                        )
+                    }
+                }
+                rows
+            }
+
+            TodoGroupingMode.PAGE_AND_HEADING -> {
+                val rows = mutableListOf<TodoDisplayRow>()
+                val byPage = items.groupBy { it.relativePath }
+                for ((relPath, pageItems) in byPage) {
+                    val noteName = pageItems.first().noteName
+                    rows.add(TodoDisplayRow.PageHeader(relPath, noteName, pageItems.size))
+
+                    val withoutHeading = pageItems.filter { it.heading.isNullOrBlank() }
+                    for (item in withoutHeading) {
+                        rows.add(
+                            TodoDisplayRow.TaskEntry(
+                                item = item,
+                                showNoteInMeta = false,
+                                showHeadingInMeta = false
+                            )
+                        )
+                    }
+
+                    val withHeading = pageItems
+                        .filter { !it.heading.isNullOrBlank() }
+                        .groupBy { it.heading!! }
+                    for ((headingTitle, headingItems) in withHeading) {
+                        rows.add(
+                            TodoDisplayRow.HeadingHeader(
+                                heading = headingTitle,
+                                scopeKey = "$relPath#$headingTitle"
+                            )
+                        )
+                        for (item in headingItems) {
+                            rows.add(
+                                TodoDisplayRow.TaskEntry(
+                                    item = item,
+                                    showNoteInMeta = false,
+                                    showHeadingInMeta = false
+                                )
+                            )
+                        }
+                    }
+                }
+                rows
+            }
+        }
+    }
+
+    fun extractNotePreview(content: String): String {
+        if (content.isBlank()) return ""
+        val lines = content.split('\n').map { it.trimEnd('\r') }
+        var index = 0
+        if (lines.firstOrNull()?.trim() == "---") {
+            index = 1
+            while (index < lines.size) {
+                val trimmed = lines[index].trim()
+                if (trimmed == "---" || trimmed == "...") {
+                    index++
+                    break
+                }
+                index++
+            }
+        }
+
+        while (index < lines.size) {
+            val rawLine = lines[index].trim()
+            index++
+            if (rawLine.isEmpty() || rawLine == "---") continue
+
+            var cleaned = previewPrefixRegex.replace(rawLine, "")
+            cleaned = cleanTaskTitle(cleaned)
+            if (cleaned.isNotEmpty()) {
+                return if (cleaned.length > 90) {
+                    cleaned.take(89).trimEnd() + "…"
+                } else {
+                    cleaned
+                }
+            }
+        }
+        return ""
+    }
+
+    fun extractSortDateFromTitle(title: String): String? {
+        return leadingIsoDateRegex.find(title.trim())?.groupValues?.get(1)
+    }
+
+    fun sortDailyNotes(notes: List<DailyNoteItem>): List<DailyNoteItem> {
+        return notes.sortedWith(
+            compareByDescending<DailyNoteItem> { it.sortDateKey }
+                .thenByDescending { it.lastModifiedEpochMs }
+                .thenByDescending { it.title.lowercase() }
         )
     }
 
@@ -231,7 +461,7 @@ object VaultTaskParser {
         return cleaned.ifEmpty { rawBody.trim() }
     }
 
-    private fun computeStableId(relativePath: String, lineNumber: Int, rawLine: String): String {
+    fun computeStableId(relativePath: String, lineNumber: Int, rawLine: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("$relativePath:$lineNumber:$rawLine".toByteArray(Charsets.UTF_8))
         return digest.take(12).joinToString("") { "%02x".format(it) }

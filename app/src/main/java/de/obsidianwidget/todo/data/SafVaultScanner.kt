@@ -4,8 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import de.obsidianwidget.todo.model.DailyNoteItem
 import de.obsidianwidget.todo.model.TodoItem
 import de.obsidianwidget.todo.parser.VaultTaskParser
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 object SafVaultScanner {
 
@@ -14,6 +18,15 @@ object SafVaultScanner {
         DocumentsContract.Document.COLUMN_DISPLAY_NAME,
         DocumentsContract.Document.COLUMN_MIME_TYPE
     )
+
+    private val dailyNoteProjection = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+    )
+
+    private val invalidFilenameCharsRegex = Regex("""[\\/:*?"<>|]""")
 
     fun resolveVaultDisplayName(context: Context, treeUri: Uri): String {
         return runCatching {
@@ -24,9 +37,15 @@ object SafVaultScanner {
     }
 
     /**
-     * Recursively scans all non-hidden Markdown files in the SAF tree URI and returns sorted open tasks.
+     * Recursively scans all non-hidden Markdown files in the SAF tree URI and returns sorted,
+     * exclusion-filtered open tasks.
      */
-    fun scanVault(context: Context, treeUri: Uri): List<TodoItem> {
+    fun scanVault(
+        context: Context,
+        treeUri: Uri,
+        excludedFiles: List<String> = emptyList(),
+        excludedHeadings: List<String> = emptyList()
+    ): List<TodoItem> {
         val resolver = context.contentResolver
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val queue = ArrayDeque<Pair<String, String>>()
@@ -52,15 +71,23 @@ object SafVaultScanner {
 
                     val relPath = if (prefix.isEmpty()) name else "$prefix/$name"
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        queue.add(childId to relPath)
+                        if (!VaultTaskParser.isPathExcluded("$relPath/__dir__", excludedFiles)) {
+                            queue.add(childId to relPath)
+                        }
                     } else if (name.endsWith(".md", ignoreCase = true)) {
+                        if (VaultTaskParser.isPathExcluded(relPath, excludedFiles)) continue
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
                         val content = readDocumentText(context, docUri) ?: continue
+                        val parsed = VaultTaskParser.parseMarkdown(
+                            content = content,
+                            documentUri = docUri.toString(),
+                            relativePath = relPath
+                        )
                         collected.addAll(
-                            VaultTaskParser.parseMarkdown(
-                                content = content,
-                                documentUri = docUri.toString(),
-                                relativePath = relPath
+                            VaultTaskParser.filterExcludedTasks(
+                                items = parsed,
+                                excludedFiles = excludedFiles,
+                                excludedHeadings = excludedHeadings
                             )
                         )
                     }
@@ -69,6 +96,119 @@ object SafVaultScanner {
         }
 
         return VaultTaskParser.sortTasks(collected)
+    }
+
+    /**
+     * Scans all Markdown notes directly inside [folderRelativePath], sorted newest first.
+     */
+    fun scanDailyNotesFolder(
+        context: Context,
+        treeUri: Uri,
+        folderRelativePath: String
+    ): List<DailyNoteItem> {
+        val resolver = context.contentResolver
+        val segments = sanitizeFolderSegments(folderRelativePath)
+
+        var currentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        for (segment in segments) {
+            currentDocId = findChildDocumentId(
+                context = context,
+                treeUri = treeUri,
+                parentDocId = currentDocId,
+                targetName = segment,
+                expectDir = true
+            ) ?: return emptyList()
+        }
+
+        val prefix = segments.joinToString("/")
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDocId)
+        val notes = mutableListOf<DailyNoteItem>()
+
+        resolver.query(childrenUri, dailyNoteProjection, null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+            while (cursor.moveToNext()) {
+                val childId = if (idCol >= 0) cursor.getString(idCol) else continue
+                val name = if (nameCol >= 0) cursor.getString(nameCol) else continue
+                val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else ""
+                val lastMod = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
+
+                if (shouldSkipEntry(name)) continue
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                if (!name.endsWith(".md", ignoreCase = true)) continue
+
+                val relPath = if (prefix.isEmpty()) name else "$prefix/$name"
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                val title = name.removeSuffix(".md").removeSuffix(".MD")
+                val content = readDocumentText(context, docUri).orEmpty()
+                val preview = VaultTaskParser.extractNotePreview(content)
+                val sortDate = VaultTaskParser.extractSortDateFromTitle(title)
+                    ?: if (lastMod > 0L) {
+                        Instant.ofEpochMilli(lastMod)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .toString()
+                    } else {
+                        "0000-00-00"
+                    }
+
+                notes.add(
+                    DailyNoteItem(
+                        id = VaultTaskParser.computeStableId(relPath, 0, title),
+                        title = title,
+                        relativePath = relPath,
+                        documentUri = docUri.toString(),
+                        lastModifiedEpochMs = lastMod,
+                        sortDateKey = sortDate,
+                        previewSnippet = preview
+                    )
+                )
+            }
+        }
+
+        return VaultTaskParser.sortDailyNotes(notes)
+    }
+
+    /**
+     * Creates or appends to a Markdown note inside [folderRelativePath].
+     * Returns the target document URI and relative vault path, or null on failure.
+     */
+    fun saveOrAppendDailyNote(
+        context: Context,
+        treeUri: Uri,
+        folderRelativePath: String,
+        noteFileName: String,
+        contentToWriteOrAppend: String
+    ): Pair<Uri, String>? {
+        val folderSegments = sanitizeFolderSegments(folderRelativePath)
+        val rawName = noteFileName.trim().let { invalidFilenameCharsRegex.replace(it, "_") }
+        val baseName = rawName.ifBlank { LocalDate.now().toString() }
+        val finalFileName = ensureMdExtension(baseName)
+        val relPath = if (folderSegments.isEmpty()) {
+            finalFileName
+        } else {
+            "${folderSegments.joinToString("/")}/$finalFileName"
+        }
+
+        val docUri = resolveOrCreateMarkdownFile(context, treeUri, relPath) ?: return null
+        val trimmedBody = contentToWriteOrAppend.trim()
+        if (trimmedBody.isNotEmpty()) {
+            val existing = readDocumentText(context, docUri).orEmpty()
+            val lineEnding = if (existing.contains("\r\n")) "\r\n" else "\n"
+            val updated = if (existing.isBlank()) {
+                trimmedBody + lineEnding
+            } else {
+                existing.trimEnd('\r', '\n') + lineEnding + trimmedBody + lineEnding
+            }
+            if (!writeDocumentText(context, docUri, updated)) {
+                return null
+            }
+        }
+
+        return docUri to relPath
     }
 
     fun readDocumentText(context: Context, docUri: Uri): String? {
@@ -183,6 +323,14 @@ object SafVaultScanner {
             }
         }
         return null
+    }
+
+    private fun sanitizeFolderSegments(folderRelativePath: String): List<String> {
+        return folderRelativePath
+            .replace('\\', '/')
+            .split('/')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
     }
 
     private fun ensureMdExtension(fileName: String): String {

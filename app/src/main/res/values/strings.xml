@@ -2,6 +2,8 @@
 <resources>
     <string name="app_name">Obsidian Todos</string>
     <string name="widget_name">Obsidian Todos</string>
-    <string name="widget_description">Zeigt offene Todos aus deinem lokalen Obsidian-Vault direkt auf dem Homescreen.</string>
-    <string name="widget_loading">Todos werden geladen…</string>
+    <string name="widget_description">Zeigt offene Todos gegliedert nach Seite und Überschrift direkt auf dem Homescreen.</string>
+    <string name="daily_widget_name">Obsidian Tägliche Notizen</string>
+    <string name="daily_widget_description">Zeigt deine täglichen Notizen (neueste zuerst) und lässt dich direkt neue anlegen.</string>
+    <string name="widget_loading">Wird geladen…</string>
 </resources>
